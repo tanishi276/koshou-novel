@@ -246,3 +246,75 @@ label.f .row, label.row { min-height: 44px; cursor: pointer; }
 .pcard .bk { position: absolute; top: 8px; left: 8px; background: rgba(255,250,236,.95); color: #9A6A10; font-size: 12px; font-weight: 700; border-radius: 8px; padding: 3px 8px; }
 .rname.sub { padding-left: 16px; font-weight: 600; }
 @media (max-width: 900px) { .backup { font-size: 12px; padding: 0 6px; } }
+
+/* agent5 */
+.card { flex: none; }
+.cards { padding-bottom: 96px; scroll-padding-bottom: 96px; }
+.rich { min-height: 96px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 17px; line-height: 1.8; white-space: pre-wrap; word-break: break-all; outline: none; -webkit-user-select: text; user-select: text; }
+.rich:focus { border-color: var(--acc); box-shadow: 0 0 0 3px rgba(194,54,95,.12); }
+.rich ruby rt { font-size: .55em; color: var(--dim); }
+.rich .mk-wait { display: inline-block; background: #F1EEE9; border-radius: 6px; padding: 0 4px; font-size: .8em; color: var(--dim); }
+.mk-slow, .mk-fast { border-radius: 4px; }
+.mk-slow { background: rgba(80,140,220,.12); }
+.mk-fast { background: rgba(230,150,40,.15); }
+.card .txt .mk-slow::before, .card .txt .mk-fast::before { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 3px; margin-right: 2px; vertical-align: 2px; }
+.card .txt .mk-slow::before { content: 'ゆっくり'; color: #3A6FB5; background: rgba(80,140,220,.18); }
+.card .txt .mk-fast::before { content: '一気'; color: #B5711A; background: rgba(230,150,40,.22); }
+
+/* 上のバー: あふれないように */
+#bar { min-width: 0; overflow: hidden; }
+#bar .title { flex: 0 1 auto; min-width: 3em; }
+#bar .ht { display: none; }
+#bar .icon { min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; }
+#tabs { flex: none; }
+@media (max-width: 1300px) {
+  #bar .save { display: none; }
+  .backup .ago { display: none; }
+  #tabs button { padding: 0 11px; }
+}
+@media (max-width: 1000px) {
+  #bar .hm { display: none; }
+  #bar .ht { display: inline-block; max-width: 16vw; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-weight: 700; }
+}
+@media (max-width: 900px) {
+  #bar > button.icon { padding: 0; min-width: 44px; }
+  #bar .ht { max-width: 12vw; }
+}
+
+/* 指で押しやすく (44px) */
+.mkbar button { min-height: 44px; }
+.addsc { min-height: 44px; }
+.lanelab .ll button { min-height: 44px; }
+.rname { min-height: 44px; }
+.rhead { min-width: 0; }
+.rname { min-width: 0; }
+.rmenu { flex: none; min-width: 44px; min-height: 44px; }
+.rname .n { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all; line-height: 1.3; }
+.seg button, .mid .head > button { min-height: 44px; }
+@media (max-width: 1000px) {
+  .cards.withinsp { padding-bottom: 72vh; }
+}
+@media (max-width: 900px) {
+  #bar .lbl { display: none; }
+  #bar > button.pri { min-width: 48px; }
+  #tabs button { padding: 0 7px; font-size: 13px; }
+  .backup { padding: 0 4px; }
+}
+@media (max-width: 900px) { #bar .ht { max-width: 9vw; } }
+/* それでも入りきらないときは、タブの列だけ横にすべらせる (右のボタンは必ず見える) */
+#tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#tabs::-webkit-scrollbar { display: none; }
+#tabs button { flex: none; }
+@media (max-width: 1100px) {
+  #bar .title { display: none; }
+  #bar .hm { display: none; }
+  #bar .ht { display: inline-block; max-width: 12vw; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-weight: 700; }
+  #bar .save { display: none; }
+}
+@media (max-width: 900px) { #bar .ht { max-width: 9vw; } }
+@media (max-width: 800px) {
+  .backup .bl { display: none; }
+  .backup { min-width: 44px; }
+  #tabs button { padding: 0 6px; }
+  #bar { gap: 2px; }
+}

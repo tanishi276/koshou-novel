@@ -223,9 +223,12 @@
     const seq = [];
     chain.forEach(x => x.cards.forEach(c => seq.push(c)));
     for (let i = 0; i <= idx && i < sc.cards.length; i++) seq.push(sc.cards[i]);
-    let cam = null;
+    let cam = null, nvl = false, page = [];
     for (let i = 0; i < seq.length; i++) {
       const c = seq[i];
+      if (c.t === 'nvl') { nvl = !!c.on; page = []; }
+      else if (c.t === 'page') page = [];
+      else if (c.t === 'say' && nvl) page.push(c);
       if (c.t === 'cg' && !c.keepChars) shown.clear();
       if (c.t === 'bg' || c.t === 'cg') { if (bg !== c.asset) cam = null; bg = c.asset; }
       else if (c.t === 'cam') cam = (c.zoom || 100) > 100.5 ? { z: (c.zoom || 100) / 100, x: c.x != null ? c.x : 50, y: c.y != null ? c.y : 50 } : null;
@@ -246,7 +249,7 @@
       const w = im.width * k, hh = im.height * k, cx = (M.POS[s.pos] || 50) / 100 * cw;
       x.drawImage(im, cx - w / 2, ch - hh, w, hh);
     });
-    if (say) {
+    if (say && !nvl) {
       const fs = Math.round((P.settings.fontSize || 30) * k * H / 720) || 8;
       const sk = skinsFor(P.look.template, fs);
       const L = (key, d) => (sk.set[key] !== undefined ? sk.set[key] / 100 : d);
@@ -265,17 +268,72 @@
         x.fillStyle = C.color && C.color !== '#4A4A58' ? C.color : sk.template.col.name;
         x.fillText(C.name, nx + (nw - x.measureText(C.name).width) / 2, ny + (nh - fs) / 2);
       }
-      let t = M.markupPlain(say.text || '');
-      if (C && P.settings.quote !== false && !/^[「『（(]/.test(t)) t = '「' + t + '」';
       x.fillStyle = sk.template.col.text;
       const tx = mx + fs * L('lay_text_x', 1.4), maxw = cw - tx * 2;
-      let line = '', yy = wy + pad + (lh - fs) / 2, n = 0;
-      for (const chh of t) {
-        if (chh === '\n' || x.measureText(line + chh).width > maxw) { x.fillText(line, tx, yy); yy += lh; n++; line = chh === '\n' ? '' : chh; if (n >= 3) break; }
-        else line += chh;
-      }
-      if (n < 3) x.fillText(line, tx, yy);
+      drawRich(x, quoteOf(say), tx, wy + pad + (lh - fs) / 2, maxw, fs, lh, wy + wh - pad * 0.5, sk.template.col.text);
     }
+    if (nvl && page.length) {
+      const fs = Math.round((P.settings.fontSize || 30) * k * H / 720) || 8, lh = fs * 1.55;
+      const sk = skinsFor(P.look.template, fs);
+      x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(0, 0, cw, ch);
+      x.font = fs + 'px ' + NVExport.fontFamily(P); x.textBaseline = 'top';
+      let yy = fs * 1.2;
+      for (const c of page) {
+        const C = c.chara ? charaOf(c.chara) : null;
+        yy = drawRich(x, (C ? C.name : '') + quoteOf(c), fs * 1.4, yy, cw - fs * 2.8, fs, lh, ch - fs, '#fff') + lh * 0.3;
+      }
+      void sk;
+    }
+  }
+  /* その場所で キャラが出ているか (前の話からの引きつぎも見る) */
+  function shownAt(sc, idx, id) {
+    const chain = []; let cur = sc;
+    for (let d = 0; d < 6; d++) { const par = M.parentOf(P, cur, [sc, ...chain]); if (!par || chain.includes(par) || par === sc) break; chain.unshift(par); cur = par; }
+    const seq = []; chain.forEach(x => x.cards.forEach(c => seq.push(c))); for (let i = 0; i < idx; i++) seq.push(sc.cards[i]);
+    let on = false;
+    seq.forEach(c => { if (c.t === 'show' && c.chara === id) on = true; else if (c.t === 'hide' && (c.chara === id || c.chara === '*')) on = false; else if (c.t === 'cg' && !c.keepChars) on = false; });
+    return on;
+  }
+  function quoteOf(say) {
+    let t = say.text || '';
+    if (say.chara && P.settings.quote !== false && !/^[「『（(]/.test(M.markupPlain(t))) t = '「' + t + '」';
+    return t;
+  }
+  /* 飾りつきの字を、エンジンと同じように並べて描く (大きい字は行を下へ押す)。もどり値: つぎの行の y */
+  function drawRich(x, text, tx, y0, maxw, fs, lh, ymax, col) {
+    const gl = [];
+    const sizes = { '大': 1.5, '特大': 2, '小': 0.7 };
+    const walk = (arr, st) => arr.forEach(n => {
+      if (n.text != null) { [...n.text].forEach(ch => gl.push({ ch, rel: st.rel, col: st.col })); return; }
+      const ns = Object.assign({}, st);
+      if (sizes[n.tag]) ns.rel = sizes[n.tag];
+      if (n.tag === '色') ns.col = M.MK_COLORS[n.val] || (/^#?[0-9a-f]{6}$/i.test(n.val) ? '#' + n.val.replace('#', '') : '#E0455A');
+      walk(n.kids, ns);
+    });
+    walk(M.parseMarkup(String(text || '')), { rel: 1, col: col });
+    const fam = x.font.replace(/^[\d.]+px /, '');
+    let lx = 0, y = 0, lm = 1, line = [];
+    const lines = [];
+    const flush = () => { lines.push({ g: line, y }); y += lh * lm; lm = 1; line = []; lx = 0; };
+    for (const g of gl) {
+      if (g.ch === '\n') { flush(); continue; }
+      x.font = (fs * g.rel) + 'px ' + fam;
+      const a = x.measureText(g.ch).width;
+      if (lx + a > maxw && lx > 0 && !/[、。，．）」』！？…ー]/.test(g.ch)) flush();
+      if (g.rel > lm) { y += lh * (g.rel - lm) * 0.8; lm = g.rel; }
+      line.push(Object.assign({ x: lx, a }, g)); lx += a;
+    }
+    flush();
+    for (const L of lines) {
+      for (const g of L.g) {
+        const yy = y0 + L.y + fs * (1 - g.rel);
+        if (yy + fs * g.rel > ymax + fs * 0.2) continue;   // 窓からはみ出す字は描かない (エンジンと同じく見えない)
+        x.font = (fs * g.rel) + 'px ' + fam; x.fillStyle = g.col;
+        x.fillText(g.ch, tx + g.x, yy);
+      }
+    }
+    x.font = fs + 'px ' + fam;
+    return y0 + y;
   }
 
   /* カメラで見る範囲 (エンジンと同じ計算) */
@@ -305,39 +363,130 @@
     });
     return walk(M.parseMarkup(String(t || '')));
   }
-  /* 文章欄の上の 飾りボタン */
-  function markupBar(ta, onChange) {
-    const wrap = (tag, val) => {
-      const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
-      const sel = v.slice(a, b);
-      if (tag === '待つ') { ta.setRangeText('{待つ' + (val ? ':' + val : '') + '}', a, a, 'end'); }
-      else {
-        if (!sel) { toast('先に、飾りたい字を選んでね (なぞって選ぶ)', 2500); return; }
-        ta.setRangeText('{' + tag + (val ? ':' + val : '') + '|' + sel + '}', a, b, 'end');
-      }
-      ta.focus(); onChange();
+  /* 文章欄: 飾りを 記号ではなく 見た目で出す (中身は {大|..} の書き方で保存) */
+  const MK_NAME = { '大': '大', '特大': '特大', '小': '小', 'ゆっくり': 'ゆっくり', '一気': '一気', '色': '色', 'ルビ': 'ルビ', '待つ': '間' };
+  function mkNodes(t) {
+    const walk = (arr) => arr.map(n => {
+      if (n.text != null) return document.createTextNode(n.text);
+      const kids = walk(n.kids);
+      if (n.tag === '待つ') return h('span', { class: 'mk-wait', contenteditable: 'false', 'data-mk': '待つ', 'data-v': n.val || '' }, '⏸' + (n.val ? n.val + '秒' : ''));
+      if (n.tag === 'ルビ') return h('ruby', { 'data-mk': 'ルビ', 'data-v': n.val }, kids, h('rt', { contenteditable: 'false' }, n.val));
+      const el = markupView('{' + n.tag + (n.val ? ':' + n.val : '') + '|x}')[0];
+      const sp = h('span', { 'data-mk': n.tag, 'data-v': n.val || '', class: (el.className || '') + ' mk' });
+      sp.style.cssText = el.style.cssText; sp.append(...kids);
+      return sp;
+    });
+    return walk(M.parseMarkup(String(t || '')));
+  }
+  function mkSerialize(root) {
+    const esc = (x) => x.replace(/ /g, ' ').replace(/\{/g, '｛').replace(/\}/g, '｝');
+    const ser = (node) => {
+      let out = '';
+      node.childNodes.forEach((ch, i) => {
+        if (ch.nodeType === 3) { out += esc(ch.nodeValue); return; }
+        if (ch.nodeType !== 1) return;
+        const tag = ch.tagName;
+        if (tag === 'RT') return;
+        if (tag === 'BR') { if (!ch.hasAttribute('data-tail')) out += '\n'; return; }
+        const mk = ch.getAttribute('data-mk');
+        if (mk === '待つ') { out += '{待つ' + (ch.getAttribute('data-v') ? ':' + ch.getAttribute('data-v') : '') + '}'; return; }
+        const inner = ser(ch);
+        if (mk && inner) { const v = ch.getAttribute('data-v'); out += '{' + mk + (v ? ':' + v : '') + '|' + inner + '}'; return; }
+        if ((tag === 'DIV' || tag === 'P') && i > 0 && !out.endsWith('\n')) out += '\n';
+        out += inner;
+      });
+      return out;
     };
-    const B = (label, fn, title) => h('button', { type: 'button', title: title || label, onpointerdown: (e) => e.preventDefault(), onclick: fn }, label);
+    return ser(root).replace(/\n+$/, '');
+  }
+  function richText(text, onCommit) {
+    const ed = h('div', { class: 'rich', contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '文章', spellcheck: 'false' });
+    const fill = (t) => { ed.innerHTML = ''; ed.append(...mkNodes(t), h('br', { 'data-tail': '' })); };
+    fill(text);
+    ed.getText = () => mkSerialize(ed);
+    ed.commit = () => onCommit(ed.getText());
+    ed.addEventListener('blur', () => ed.commit());
+    ed.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); insertAtCaret(ed, document.createTextNode('\n')); }
+    });
+    ed.addEventListener('paste', (e) => { e.preventDefault(); const t = (e.clipboardData || window.clipboardData).getData('text/plain'); insertAtCaret(ed, document.createTextNode(M.markupPlain(t))); });
+    return ed;
+  }
+  function insertAtCaret(ed, node) {
+    const sel = getSelection(); if (!sel.rangeCount || !ed.contains(sel.anchorNode)) { ed.insertBefore(node, ed.lastChild); return; }
+    const r = sel.getRangeAt(0); r.deleteContents(); r.insertNode(node); r.setStartAfter(node); r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
+  }
+  /* 文章欄の上の 飾りボタン */
+  function markupBar(ed, onChange) {
+    let saved = null;
+    const keep = () => { const sel = getSelection(); if (sel.rangeCount && ed.contains(sel.getRangeAt(0).commonAncestorContainer)) saved = sel.getRangeAt(0).cloneRange(); };
+    if (window.__mkKeep) document.removeEventListener('selectionchange', window.__mkKeep);
+    window.__mkKeep = keep; document.addEventListener('selectionchange', keep);
+    const range = () => { keep(); return saved && ed.contains(saved.commonAncestorContainer) ? saved : null; };
+    const done = () => { onChange(); };
+    const wrap = (tag, val) => {
+      const r = range();
+      if (tag === '待つ') {
+        const n = h('span', { class: 'mk-wait', contenteditable: 'false', 'data-mk': '待つ', 'data-v': val || '' }, '⏸');
+        if (r) { r.collapse(false); r.insertNode(n); } else ed.insertBefore(n, ed.lastChild);
+        done(); return;
+      }
+      if (!r || r.collapsed || !r.toString().trim()) { toast('先に、飾りたい字を選んでね (なぞって選ぶ)', 2500); return; }
+      const frag = r.extractContents();
+      let el;
+      if (tag === 'ルビ') { el = h('ruby', { 'data-mk': 'ルビ', 'data-v': val }); frag.querySelectorAll && frag.querySelectorAll('rt').forEach(x => x.remove()); el.append(frag, h('rt', { contenteditable: 'false' }, val)); }
+      else { el = h('span', { 'data-mk': tag, 'data-v': val || '' }); el.append(frag); }
+      r.insertNode(el);
+      done();
+    };
+    const unwrapEl = (el) => {
+      if (el.getAttribute('data-mk') === '待つ') { el.remove(); return; }
+      el.querySelectorAll(':scope > rt').forEach(x => x.remove());
+      el.replaceWith(...el.childNodes);
+    };
+    const B = (label, fn, title) => h('button', { type: 'button', title: title || label, onpointerdown: (e) => { keep(); e.preventDefault(); }, onclick: fn }, label);
     return h('div', { class: 'mkbar' },
       B('大', () => wrap('大'), '大きく'), B('特大', () => wrap('特大'), 'もっと大きく'), B('小', () => wrap('小'), '小さく'),
       B('色', () => {
-        const a = ta.selectionStart, b = ta.selectionEnd;
-        if (a === b) { toast('先に、色を変えたい字を選んでね', 2500); return; }
+        const r = range();
+        if (!r || r.collapsed) { toast('先に、色を変えたい字を選んでね', 2500); return; }
+        const rr = r.cloneRange();
         const box = h('div', { class: 'swatches' });
-        Object.entries(M.MK_COLORS).forEach(([n, c]) => box.append(h('button', { 'aria-label': n, title: n, style: { background: c }, onclick: () => { closeSheet(); ta.setSelectionRange(a, b); wrap('色', n); } })));
+        Object.entries(M.MK_COLORS).forEach(([n, c]) => box.append(h('button', { 'aria-label': n, title: n, style: { background: c }, onclick: () => { closeSheet(); saved = rr; wrap('色', n); } })));
         sheet('字の色', box);
       }),
       B('ルビ', async () => {
-        const a = ta.selectionStart, b = ta.selectionEnd;
-        if (a === b) { toast('先に、ルビをふる字を選んでね', 2500); return; }
-        const r = await ask('ルビ (よみがな)', '', '「' + ta.value.slice(a, b) + '」の上に小さく出る字');
-        if (!r) return; ta.setSelectionRange(a, b); wrap('ルビ', r);
+        const r = range();
+        if (!r || r.collapsed) { toast('先に、ルビをふる字を選んでね', 2500); return; }
+        const rr = r.cloneRange();
+        const v = await ask('ルビ (よみがな)', '', '「' + rr.toString() + '」の上に小さく出る字');
+        if (!v) return; saved = rr; wrap('ルビ', v);
       }),
       B('ゆっくり', () => wrap('ゆっくり'), '選んだ字をゆっくり出す'), B('一気', () => wrap('一気'), '選んだ字を一気に出す'), B('⏸ 間', () => wrap('待つ'), 'ここで少し待つ'),
-      B('飾りを消す', () => { const a = ta.selectionStart, b = ta.selectionEnd; const v = ta.value; const seg = a === b ? v : v.slice(a, b); const plain = M.markupPlain(seg); if (a === b) ta.value = plain; else ta.setRangeText(plain, a, b, 'end'); onChange(); }, '選んだところ (なければ全部) の飾りを消す'));
+      B('飾りを消す', () => {
+        const r = range();
+        const all = Array.from(ed.querySelectorAll('[data-mk]'));
+        let hit;
+        if (!r) hit = all;
+        else if (r.collapsed) { let n = r.startContainer; hit = []; while (n && n !== ed) { if (n.nodeType === 1 && n.hasAttribute('data-mk')) hit.push(n); n = n.parentNode; } if (!hit.length) { toast('飾りの中に カーソルを置くか、字を選んでから押してね', 2500); return; } hit = hit.slice(0, 1); }
+        else hit = all.filter(el => r.intersectsNode(el));
+        if (!hit.length) { toast('選んだところに 飾りはないよ', 2000); return; }
+        hit.reverse().forEach(unwrapEl); done();
+      }, 'カーソルのある飾り (字を選んでいれば その中の飾り全部) を消す'));
   }
   // ================= 描く =================
+  // 入力欄から 別のボタンへ指を動かしたとき: 欄の「変更」で画面を作りなおすと、押したボタンが消えてタップが効かなくなる。
+  // 指が離れて タップが終わるまで、作りなおしを待つ。
+  let ptrDown = false, renderLater = false, renderLaterT = 0;
+  const flushLater = () => { clearTimeout(renderLaterT); if (renderLater) { renderLater = false; render(); } };
+  window.addEventListener('pointerdown', () => { ptrDown = true; }, true);
+  const ptrEnd = () => { if (!ptrDown) return; ptrDown = false; if (renderLater) setTimeout(flushLater, 0); };
+  window.addEventListener('pointerup', ptrEnd, true);
+  window.addEventListener('pointercancel', ptrEnd, true);
   function render() {
+    const ev = window.event;
+    if (ptrDown && ev && /^(change|blur|focusout)$/.test(ev.type)) { renderLater = true; clearTimeout(renderLaterT); renderLaterT = setTimeout(flushLater, 1500); return; }
+    renderLater = false; clearTimeout(renderLaterT);
     app.innerHTML = '';
     if (view === 'home' || !P) { renderHome(); return; }
     app.append(renderBar());
@@ -356,17 +505,17 @@
   function renderBar() {
     const T = [['scen', 'シナリオ'], ['map', 'ルート'], ['chara', 'キャラ'], ['asset', '素材'], ['look', '見た目'], ['set', '設定']];
     return h('div', { id: 'bar' },
-      h('button', { class: 'ghost', 'aria-label': 'ホームへ', onclick: async () => { await save(); view = 'home'; P = null; try { localStorage.removeItem('kn-last'); } catch (e) { } render(); } }, '‹ ホーム'),
+      h('button', { class: 'ghost', 'aria-label': 'ホームへ', onclick: async () => { await save(); view = 'home'; P = null; try { localStorage.removeItem('kn-last'); } catch (e) { } render(); } }, '‹ ', h('span', { class: 'hm' }, 'ホーム'), h('span', { class: 'ht' }, P.title)),
       h('span', { class: 'title' }, P.title),
       h('div', { id: 'tabs' }, T.map(([k, n]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, n))),
       h('span', { class: 'grow' }),
       h('span', { id: 'saveState', class: 'save' }, lastSaved ? '保存しました' : ''),
-      backupDue() ? h('button', { class: 'ghost backup', title: 'プロジェクトファイルに控えを保存', onclick: doSaveProject }, '💾 控え ' + backupAgo(P.lastBackup)) : null,
-      h('button', { class: 'ghost', onclick: openLint, title: 'チェック' }, '✓'),
-      h('button', { class: 'ghost', 'aria-label': '元にもどす', title: '元にもどす', disabled: !undoS.length, onclick: undo }, '↶'),
-      h('button', { class: 'ghost', 'aria-label': 'やり直す', title: 'やり直す', disabled: !redoS.length, onclick: redo }, '↷'),
+      backupDue() ? h('button', { class: 'ghost backup', title: 'プロジェクトファイルに控えを保存', onclick: doSaveProject }, '💾', h('span', { class: 'bl' }, ' 控え'), h('span', { class: 'ago' }, ' ' + backupAgo(P.lastBackup))) : null,
+      h('button', { class: 'ghost icon', onclick: openLint, title: 'チェック', 'aria-label': 'チェック' }, '✓'),
+      h('button', { class: 'ghost icon', 'aria-label': '元にもどす', title: '元にもどす', disabled: !undoS.length, onclick: undo }, '↶'),
+      h('button', { class: 'ghost icon', 'aria-label': 'やり直す', title: 'やり直す', disabled: !redoS.length, onclick: redo }, '↷'),
       h('button', { onclick: openExport }, '書き出す'),
-      h('button', { class: 'pri', onclick: () => openPlay(null) }, '▶ 遊んでみる'));
+      h('button', { class: 'pri', 'aria-label': '遊んでみる', onclick: () => openPlay(null) }, '▶', h('span', { class: 'lbl' }, ' 遊んでみる')));
   }
 
   // ---------------- ホーム ----------------
@@ -649,7 +798,7 @@
   }
   let keepScroll = null;
   function renderCards(mid, s) {
-    const list = h('div', { class: 'cards scroll' });
+    const list = h('div', { class: 'cards scroll' + (inspOpen && cardId ? ' withinsp' : '') });
     if (!s.cards.length) list.append(h('div', { class: 'empty' }, 'ここに場面のカードが並ぶよ。', h('br'), '下の「だれがしゃべる?」を選んでセリフを書くか、＋ で背景やキャラを入れてね。'));
     s.cards.forEach((c, i) => list.append(cardView(s, c, i)));
     // 話のあと
@@ -670,13 +819,26 @@
     requestAnimationFrame(() => {
       if (keepScroll != null) { list.scrollTop = keepScroll; keepScroll = null; }
       const sel = list.querySelector('.card.sel');
-      if (sel) { const r = sel.getBoundingClientRect(), lr = list.getBoundingClientRect(); if (r.bottom > lr.bottom || r.top < lr.top) sel.scrollIntoView({ block: 'nearest' }); }
+      if (sel) {
+        const r = sel.getBoundingClientRect(), lr = list.getBoundingClientRect();
+        const ins = document.querySelector('.insp:not(.closed)');
+        const ir = ins && getComputedStyle(ins).position === 'fixed' ? ins.getBoundingClientRect() : null;
+        const bottom = ir ? Math.min(lr.bottom, ir.top - 8) : lr.bottom;   // たて向き: 下から出る欄に かくれないように
+        if (r.bottom > bottom) list.scrollTop += r.bottom - bottom;
+        else if (r.top < lr.top) list.scrollTop -= lr.top - r.top + 8;
+      }
     });
+  }
+  // 何も選んでいないときに入る場所: 最後の「おわり・スタッフロール・選択肢・ジャンプ」より前
+  function tailPos(s) {
+    let k = s.cards.length;
+    while (k > 0 && ['end', 'credits', 'choice', 'jump', 'branch'].includes(s.cards[k - 1].t)) k--;
+    return k;
   }
   function insertCard(c, opt) {
     const s = scene();
     const i = cardIndex();
-    change(() => { s.cards.splice(i >= 0 ? i + 1 : s.cards.length, 0, c); cardId = c.id; if (opt && opt.open) inspOpen = true; });
+    change(() => { s.cards.splice(i >= 0 ? i + 1 : tailPos(s), 0, c); cardId = c.id; if (opt && opt.open) inspOpen = true; });
   }
   function renderComposer(s) {
     const who = h('div', { class: 'who' }, h('span', { class: 'hint' }, 'だれがしゃべる?'));
@@ -690,7 +852,7 @@
       if (!t) return;
       const lines = t.split(/\n/).filter(x => x.trim());
       const s2 = scene(); let i = cardIndex();
-      change(() => { for (const L of lines) { const c = { id: M.uid('c'), t: 'say', chara: speaker, text: L.trim() }; s2.cards.splice(i >= 0 ? i + 1 : s2.cards.length, 0, c); i = s2.cards.indexOf(c); cardId = c.id; } });
+      change(() => { for (const L of lines) { const c = { id: M.uid('c'), t: 'say', chara: speaker, text: L.trim() }; s2.cards.splice(i >= 0 ? i + 1 : tailPos(s2), 0, c); i = s2.cards.indexOf(c); cardId = c.id; } });
       setTimeout(() => { const t2 = $('#say'); if (t2) t2.focus(); }, 30);
     };
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
@@ -698,7 +860,7 @@
     return h('div', { class: 'comp' }, who, h('div', { class: 'in' },
       h('button', { class: 'plus', 'aria-label': 'カードを足す', onclick: addMenu }, '＋'), ta,
       h('button', { class: 'pri send', onclick: send }, '入れる')),
-      h('div', { class: 'hint' }, '入るのは、選んでいるカードのすぐ下。何行かまとめて貼りつけてもいいよ (1行が1つのセリフになる)'));
+      h('div', { class: 'hint' }, '入るのは、選んでいるカードのすぐ下 (何も選んでいないときは おわりの前)。何行かまとめて貼りつけてもいいよ (1行が1つのセリフになる)'));
   }
 
   // ＋ のメニュー
@@ -909,11 +1071,11 @@
         f.append(h('label', { class: 'f' }, 'だれ?'), h('div', { class: 'opts' },
           h('button', { class: !c.chara ? 'on' : '', onclick: () => set(() => { c.chara = null; c.expr = null; }) }, '地の文'),
           P.chars.map(C => h('button', { class: c.chara === C.id ? 'on' : '', onclick: () => set(() => { c.chara = C.id; }) }, C.name))));
-        const ta = h('textarea', { rows: 4, value: c.text || '' });
-        const commit = () => { if (ta.value !== (c.text || '')) set(() => { c.text = ta.value; }); };
-        ta.addEventListener('change', commit);
-        f.append(h('label', { class: 'f' }, '文章 (改行もそのまま出る)'), markupBar(ta, commit), ta,
-          h('p', { class: 'hint' }, '字をなぞって選んでから、上のボタンで 大きさ・色・ルビ・出る速さを変えられる。⏸ は その場所で少し間をあける。'));
+        const commitText = (t) => { if (t !== (c.text || '')) set(() => { c.text = t; }); };
+        const ta = richText(c.text || '', commitText);
+        f.append(h('label', { class: 'f' }, '文章 (改行もそのまま出る)'), markupBar(ta, () => ta.commit()), ta,
+          h('p', { class: 'hint' }, '字をなぞって選んでから、上のボタンで 大きさ・色・ルビ・出る速さを変えられる。⏸ は その場所で少し間をあける。飾りの中にカーソルを置いて「飾りを消す」で もとにもどる。'),
+          ...(markupBroken(c.text || '') ? [h('p', { style: { color: 'var(--ng)' } }, '⚠ 飾りが とちゅうで切れているみたい。「飾りを消す」を押すと直るよ')] : []));
         const C = c.chara ? charaOf(c.chara) : null;
         if (C && C.exprs.length) {
           f.append(h('label', { class: 'f' }, '表情 (出ている立ち絵が変わる)'));
@@ -937,11 +1099,13 @@
           const base = (P.assets[c.asset] || {}).name || '';
           const grp = base.includes('_') ? base.slice(0, base.lastIndexOf('_')) : base;
           const sib = assetsOf('cg').filter(a => a.id !== c.asset && a.name.startsWith(grp + '_'));
+          // もう このカードより後ろに入っている差分は、二重に入れない
+          const notYet = (s0, i0) => { const have = new Set(s0.cards.slice(i0 + 1).filter(x => x.t === 'cg').map(x => x.asset)); const t = sib.filter(a => !have.has(a.id)); if (!t.length) { toast('差分は もう全部 入っているよ', 2500); return null; } return t; };
           if (sib.length) f.append(h('div', { class: 'sec', style: { padding: '10px 12px', marginTop: '10px' } },
             h('b', null, '差分 ' + sib.length + ' 枚'), h('p', { class: 'hint' }, '「' + grp + '_」で始まる CG。このカードの下に、差分を順に入れられる。'),
             h('div', { class: 'opts' },
-              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); change(() => { let k = i0; sib.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'say', chara: null, text: '' }); }); }); toast('差分ごとに、セリフを書く空のカードも入れたよ', 3000); } }, '差分＋セリフ欄を入れる'),
-              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); change(() => { let k = i0; sib.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'effect', kind: 'wait', ms: 1000 }); s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); }); }); } }, '1秒ごとに自動で切りかえる'))));
+              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; let first = null; change(() => { let k = i0; const nx = s0.cards[k + 1]; if (!nx || nx.t !== 'say') { const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); first = e; } else k++; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); if (!first) first = e; }); cardId = first.id; inspOpen = true; }); toast('CG ごとに、セリフを書く空のカードを入れたよ。いま選んでいるところから書いてね', 3500); } }, '差分＋セリフ欄を入れる'),
+              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; change(() => { let k = i0; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'effect', kind: 'wait', ms: 1000 }); s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); }); }); } }, '1秒ごとに自動で切りかえる'))));
         }
         if (c.t === 'cg') f.append(h('label', { class: 'f' }, h('span', { class: 'row' }, h('input', { type: 'checkbox', checked: c.keepChars, onchange: (e) => set(() => { c.keepChars = e.target.checked; }) }), '立ち絵を消さない (ふつうは CG を出すと 立ち絵は消える)')));
         if (c.t === 'cg') f.append(h('p', { class: 'hint' }, 'CG はギャラリーに入るよ。名前の「_」の前が同じ絵 (例: CG01_a と CG01_b) は、差分として 1つにまとまる。'));
@@ -954,7 +1118,9 @@
         f.append(h('label', { class: 'f' }, h('span', { class: 'row' }, h('input', { type: 'checkbox', checked: c.together, onchange: (e) => set(() => { c.together = e.target.checked; }) }), '次のカードと同時に (2人いっしょに出すとき)')));
         break;
       }
-      case 'hide': f.append(h('h3', null, 'キャラを消す'), h('div', { class: 'opts' }, h('button', { class: c.chara === '*' ? 'on' : '', onclick: () => set(() => { c.chara = '*'; }) }, 'みんな'), P.chars.map(C => h('button', { class: c.chara === C.id ? 'on' : '', onclick: () => set(() => { c.chara = C.id; }) }, C.name)))); break;
+      case 'hide': f.append(h('h3', null, 'キャラを消す'), h('div', { class: 'opts' }, h('button', { class: c.chara === '*' ? 'on' : '', onclick: () => set(() => { c.chara = '*'; }) }, 'みんな'), P.chars.map(C => h('button', { class: c.chara === C.id ? 'on' : '', onclick: () => set(() => { c.chara = C.id; }) }, C.name))));
+        if (c.chara && c.chara !== '*' && !shownAt(s, i, c.chara)) f.append(h('p', { class: 'hint', style: { color: '#B7791F' } }, '⚠ ' + ((charaOf(c.chara) || {}).name || 'このキャラ') + ' は、ここでは まだ出ていないみたい (消しても何も起きない)。'));
+        break;
       case 'bgm': f.append(h('h3', null, 'BGM'), h('button', { style: { width: '100%' }, onclick: () => pickSound('bgm', (id) => set(() => { c.asset = id; }), true, c.asset) }, c.asset ? aName(c.asset) + ' (変える)' : '止める (変える)'),
         h('label', { class: 'f' }, c.asset ? 'はじまり方' : '止まり方'), h('div', { class: 'opts' }, [[0, 'すぐ'], [1500, 'ふわっと']].map(([ms, n]) => h('button', { class: ((c.fade || 0) > 0 ? 1500 : 0) === ms ? 'on' : '', onclick: () => set(() => { c.fade = ms; }) }, n)))); break;
       case 'se': f.append(h('h3', null, '効果音'), h('button', { style: { width: '100%' }, onclick: () => pickSound('se', (id) => set(() => { c.asset = id; }), false, c.asset) }, c.asset ? aName(c.asset) + ' (変える)' : 'えらぶ'),
@@ -1314,7 +1480,7 @@
         h('p', null, '▶ で遊ぶと、通った話と 見たエンディングに ✓ がつく。'))) }, '使いかた'),
       (nSeenE || nSeenS) ? h('button', { class: 'ghost', onclick: async () => { if (await confirmSheet('記録を消す?', '「見た」「通った」の印を全部消す', '消す')) { P.seen = { s: {}, e: {} }; save(); render(); } } }, '記録を消す') : null));
     pg.append(mapBox);
-    const elist = h('div', { class: 'sec' }, h('h3', null, 'エンディング ', h('span', { class: 'hint' }, endings.length + ' こ' + (unreached ? ' ・ 行けないもの ' + unreached + ' こ' : ''))));
+    const elist = h('div', { class: 'sec' }, h('h3', null, 'エンディング ', h('span', { class: 'hint' }, okE.length + ' こ (見た ' + nSeenE + ')' + (unreached ? ' ・ ほかに 行けないもの ' + unreached + ' こ' : ''))));
     if (!endings.length) elist.append(h('p', { class: 'hint' }, 'まだない。話の最後に「おわり」カードを入れると、ここに並ぶよ。'));
     orderedRoutes().forEach(r => {
       const es = endings.filter(e => e.r === r);
@@ -1326,7 +1492,7 @@
     });
     pg.append(elist);
     if (orphans.length) pg.append(h('div', { class: 'sec' }, h('h3', { style: { color: 'var(--ng)' } }, 'どこからも来ない話 ' + orphans.length + ' こ'),
-      h('p', { class: 'hint' }, '選択肢・ルート分岐・ジャンプのどれからも つながっていない話。遊ぶと たどりつけないよ。'),
+      h('p', { class: 'hint' }, '選択肢・ルート分岐・ジャンプのどれからも つながっていない話。遊ぶと たどりつけないよ。つなぐには: 上の図で、前の話の右の → を この話まで指でなぞる。または 前の話の最後に 選択肢かルート分岐を入れて、行き先に この話を選ぶ。'),
       orphans.map(x => h('button', { class: 'erow', onclick: () => mapNodeMenu(x) }, h('span', { class: 'dot', style: { background: routeOf(x).color } }), h('span', { class: 'grow', style: { textAlign: 'left' } }, x.name), h('span', { class: 'hint' }, routeOf(x).name)))));
     v.append(pg);
     // いま開いている話が見えるように
@@ -1461,12 +1627,14 @@
   const extOf = (n) => (n.split('.').pop() || '').toLowerCase();
   function classify(path) {
     const segs = path.split('/').filter(Boolean); const low = segs.map(x => x.toLowerCase());
-    const has = (...ks) => low.slice(0, -1).findIndex(x => ks.some(k => x === k || x.includes(k)));
+    // ascii keys must match a whole word (so 'bgm' is not 'bg', 'sense' is not 'se'); japanese keys may be part of the name
+    const words = low.map(x => x.split(/[^a-z0-9]+/).filter(Boolean));
+    const has = (...ks) => low.slice(0, -1).findIndex((x, i) => ks.some(k => /^[a-z0-9]+$/.test(k) ? words[i].includes(k) || words[i].some(w => w === k + 's') : x.includes(k)));
     let k;
     if ((k = has('立ち絵', 'chara', 'キャラ', 'character', 'stand')) >= 0) return { kind: 'chara', chara: segs[k + 1] && k + 1 < segs.length - 1 ? segs[k + 1] : null };
-    if (has('背景', 'bg', 'background') >= 0) return { kind: 'bg' };
-    if (has('イベント', 'cg', 'event', 'スチル') >= 0) return { kind: 'cg' };
     if (has('bgm', '音楽', '曲', 'music') >= 0) return { kind: 'bgm' };
+    if (has('背景', 'bg', 'background') >= 0) return { kind: 'bg' };
+    if (has('イベント', 'cg', 'event', 'スチル', 'evcg') >= 0) return { kind: 'cg' };
     if (has('効果音', 'se', 'sound') >= 0) return { kind: 'se' };
     if (has('ボイス', 'voice', '声') >= 0) return { kind: 'voice' };
     if (has('タイトル', 'system', 'ui', 'メニュー') >= 0) return { kind: 'system' };
@@ -1684,17 +1852,17 @@
          { label: 'この数で遊ぶ', cls: 'pri', fn: () => { const o = {}; rows.forEach(r => { o[r.v.id] = parseInt(r.n.value, 10) || 0; tv[r.v.id] = o[r.v.id]; }); save(); fin(o); } }], () => fin(null));
     });
   }
-  async function openPlay(start, pspLook) {
+  async function openPlay(start, pspLook, again) {
     await save();
     check();
-    if (built && built.errors.length) {
+    if (built && built.errors.length && !again) {
       const e = built.errors[0];
       if (!(await confirmSheet('直すところがある', built.errors.length + ' か所にエラーがある (たとえば「' + e.msg + '」)。このまま遊ぶ? (エラーのところは とばされる)', 'このまま遊ぶ'))) {
         if (e.scene) { sceneId = e.scene; cardId = e.card; tab = 'scen'; inspOpen = true; render(); }
         return;
       }
     }
-    playFull = !start;
+    if (!again) playFull = !start;
     if (start && P.vars.length && !start.vars) {
       const vals = await askTestVars();
       if (!vals) return;
@@ -1705,7 +1873,7 @@
     const W = psp ? 480 : P.width, H = psp ? 272 : P.height;
     const box = h('div', { id: 'play' });
     const cv = h('canvas');
-    const mode = h('select', { 'aria-label': '見え方', onchange: () => { closePlay(); openPlay(start, mode.value === 'psp'); } }, h('option', { value: 'pc' }, 'PC・iPad の見え方'), h('option', { value: 'psp', selected: psp ? true : null }, 'PSP の見え方'));
+    const mode = h('select', { 'aria-label': '見え方', onchange: () => { closePlay(); openPlay(start, mode.value === 'psp', true); } }, h('option', { value: 'pc' }, 'PC・iPad の見え方'), h('option', { value: 'psp', selected: psp ? true : null }, 'PSP の見え方'));
     box.append(cv, h('div', { class: 'pbar' }, h('button', { onclick: closePlay }, '✕ もどる'), mode), h('div', { class: 'ptip' }, 'タップで進む ・ 窓の下の字のボタンでログやセーブ ・ 長押しでメニュー'));
     document.body.append(box);
     const fit = () => { const s = Math.min(window.innerWidth / W, window.innerHeight / H); cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px'; };
@@ -1748,9 +1916,10 @@
   /* テストプレイで通った話・見たエンディング */
   let playFull = false;
   function markSeen(k) {
-    if (!P || !playFull) return;
-    const seen = P.seen = P.seen || { s: {}, e: {} };
+    if (!P) return;
     const [t, id] = [k.slice(0, 1), k.slice(2)];
+    if (t !== 'e' && !playFull) return;   // 通った話は 最初から遊んだときだけ。エンディングは おまけと同じく いつでも
+    const seen = P.seen = P.seen || { s: {}, e: {} };
     const box = t === 'e' ? seen.e : seen.s;
     if (box[id]) return;
     box[id] = Date.now();
@@ -1764,6 +1933,27 @@
 
   // ================= 書き出す =================
   /* ---------- チェック (書き出す前の見なおし) ---------- */
+  /* 文章が 何行ぶんの高さになるか (ふつうの行 = 1)。cpl = 1行に入る全角の字の数 */
+  function textHeight(t, cpl) {
+    let x = 0, y = 0, lm = 1;
+    const sizes = { '大': 1.5, '特大': 2, '小': 0.7 };
+    const nl = () => { x = 0; y += lm; lm = 1; };
+    const put = (ch, rel) => {
+      if (ch === '\n') { nl(); return; }
+      const a = (/[\x20-\x7e\uff61-\uff9f]/.test(ch) ? 0.5 : 1) * rel;
+      if (x + a > cpl && x > 0 && !/[、。，．）」』！？…ー]/.test(ch)) nl();
+      if (rel > lm) { y += (rel - lm) * 0.8; lm = rel; }
+      x += a;
+    };
+    const walk = (arr, rel) => arr.forEach(n => { if (n.text != null) [...n.text].forEach(ch => put(ch, rel)); else walk(n.kids, sizes[n.tag] || rel); });
+    walk(M.parseMarkup(String(t || '')), 1);
+    return y + lm;
+  }
+  function markupBroken(t) {
+    let d = 0; const re = /\{(大|小|特大|色|ルビ|ゆっくり|一気|待つ)(?::[^|}]*)?(\||\})|\}/g; let m;
+    while ((m = re.exec(t))) { if (m[0] === '}') { if (d > 0) d--; } else if (m[2] === '|') d++; }
+    return d > 0;
+  }
   function lintList() {
     check();
     const L = [];
@@ -1771,16 +1961,21 @@
     (built.errors || []).forEach(e => L.push({ lv: 'ng', msg: e.msg, where: (P.scenes.find(x => x.id === e.scene) || {}).name, fn: e.scene ? go(e.scene, e.card) : null }));
     (built.warnings || []).forEach(e => L.push({ lv: 'warn', msg: e.msg, where: (P.scenes.find(x => x.id === e.scene) || {}).name, fn: e.scene ? go(e.scene, e.card) : null }));
     const reach = M.reachable(P);
-    P.scenes.forEach(x => { if (!reach.has(x.id)) L.push({ lv: 'warn', msg: 'どこからも来ない話 (遊んでも たどりつけない)', where: x.name, fn: go(x.id) }); if (!x.cards.length) L.push({ lv: 'warn', msg: '中身が空の話', where: x.name, fn: go(x.id) }); });
+    P.scenes.forEach(x => { if (!reach.has(x.id)) L.push({ lv: 'warn', msg: 'どこからも来ない話 (遊んでも たどりつけない)。ルートの図で 前の話の → を この話までなぞると つながる', where: x.name, fn: go(x.id) }); if (!x.cards.length) L.push({ lv: 'warn', msg: '中身が空の話', where: x.name, fn: go(x.id) }); });
     P.chars.forEach(C => { if (!C.exprs.length && P.scenes.some(x => x.cards.some(c => c.t === 'show' && c.chara === C.id))) L.push({ lv: 'ng', msg: C.name + ' の立ち絵が入っていないのに「キャラを出す」で使っている', where: 'キャラ', fn: () => { closeSheet(); tab = 'chara'; render(); } }); });
-    const pcMax = Math.floor((P.width * 0.86) / (P.settings.fontSize || 30) * (P.height / 720)) * 3;
-    const pspMax = Math.floor(420 / (P.settings.pspFont || 16)) * 3;
-    P.scenes.forEach(x => x.cards.forEach(c => {
-      if (c.t !== 'say') return;
-      const n = [...M.markupPlain(c.text || '')].length + (c.chara ? 2 : 0) + ((c.text || '').match(/\n/g) || []).length * 20;
-      if (n > pcMax) L.push({ lv: 'warn', msg: 'セリフが長くて 窓に入りきらないかも (' + n + ' 字)', where: x.name, fn: go(x.id, c.id) });
-      else if (n > pspMax) L.push({ lv: 'info', msg: 'PSP だと窓に入りきらないかも (' + n + ' 字)', where: x.name, fn: go(x.id, c.id) });
-    }));
+    // エンジンと同じ並べ方で 行の高さを数える (大きい字は 行を下へ押す)。窓はだいたい 3 行ぶん。
+    const pcCpl = Math.floor((P.width * 0.86) / (P.settings.fontSize || 30) * (P.height / 720));
+    const pspCpl = Math.floor(420 / (P.settings.pspFont || 16));
+    P.scenes.forEach(x => { let nvl = false; x.cards.forEach(c => {
+      if (c.t === 'nvl') nvl = !!c.on;
+      if (c.t !== 'say' || nvl) return;
+      const body = (c.text || '');
+      const pc = textHeight(body, pcCpl), psp = textHeight(body, pspCpl);
+      const n = [...M.markupPlain(body)].length;
+      if (pc > 3.05) L.push({ lv: 'warn', msg: 'セリフが長くて 窓に入りきらないかも (' + n + ' 字' + (pc - textHeight(M.markupPlain(body), pcCpl) > 0.3 ? '・大きい字のぶん 行が増える' : '') + ')', where: x.name, fn: go(x.id, c.id) });
+      else if (psp > 3.05) L.push({ lv: 'warn', msg: 'PSP だと窓に入りきらない (' + n + ' 字' + (psp - textHeight(M.markupPlain(body), pspCpl) > 0.3 ? '・大きい字のぶん 行が増える' : '') + ')。2つのセリフに分けると いいよ', where: x.name, fn: go(x.id, c.id) });
+    }); });
+    P.scenes.forEach(x => x.cards.forEach(c => { if (c.t === 'say' && markupBroken(c.text || '')) L.push({ lv: 'ng', msg: '文字の飾りが とちゅうで切れている (「}」が足りない)。カードを開いて 飾りを消すか 直してね', where: x.name, fn: go(x.id, c.id) }); }));
     const unused = Object.values(P.assets).filter(a => !usage(a.id) && a.kind !== 'chara');
     if (unused.length) L.push({ lv: 'info', msg: '使っていない素材が ' + unused.length + ' 個 (' + unused.slice(0, 4).map(a => a.name).join('・') + (unused.length > 4 ? ' …' : '') + ')。書き出すときは 入らないよ', where: '素材', fn: () => { closeSheet(); tab = 'asset'; render(); } });
     P.scenes.forEach(x => { const en = M.endingOf(P, x); if (en && !en.name && reach.has(x.id)) L.push({ lv: 'info', msg: 'エンディングに名前がない (おまけの一覧に話の名前で出る)', where: x.name, fn: go(x.id, (x.cards.find(c => c.t === 'end') || {}).id) }); });
@@ -1804,19 +1999,19 @@
     ['titleBg', 'titleLogo', 'titleBgm', 'menuBg'].forEach(k => { if (P.look[k]) used.add(P.look[k]); });
     let img = 0, snd = 0, nImg = 0;
     for (const id of used) { const b = await ST.getBlob(id); if (!b) continue; const a = P.assets[id]; if (a && IMG_KINDS.includes(a.kind)) { img += b.size; nImg++; } else snd += b.size; }
-    const base = 1.2 * 1048576;
-    const pc = base + img + snd * 1.1;
-    const psp = base + img * 0.25 + snd * 0.9;
+    // ゲーム本体と字 (zip にすると小さくなる) は だいたい 0.4MB。画像・音は zip でもほぼ縮まない
+    const pc = 0.4 * 1048576 + img + snd;
+    const psp = 0.5 * 1048576 + img * 0.25 + snd * 0.9;
     return { pc, psp, nImg, files: used.size };
   }
   function openExport() {
     const B = (icon, name, sub, fn) => h('button', { onclick: () => { closeSheet(); fn(); } }, h('span', { style: { fontSize: '24px' } }, icon), name, h('small', null, sub));
     const L = lintList();
-    const ng = L.filter(x => x.lv === 'ng').length, warn = L.filter(x => x.lv === 'warn').length;
+    const ng = L.filter(x => x.lv === 'ng').length, warn = L.filter(x => x.lv === 'warn').length, info = L.filter(x => x.lv === 'info').length;
     const sz = h('p', { class: 'hint' }, '大きさを計算中…');
-    sizeEstimate().then(e => { const mb = (v) => (v / 1048576).toFixed(v < 10485760 ? 1 : 0) + ' MB'; sz.textContent = 'だいたいの大きさ: PC版 ' + mb(e.pc) + ' ・ PSP版 ' + mb(e.psp) + ' (素材 ' + e.files + ' 個)' + (e.psp > 400 * 1048576 ? '。PSP版がかなり大きいので、メモリースティックの空きに気をつけてね' : ''); });
+    sizeEstimate().then(e => { const mb = (v) => (v / 1048576).toFixed(v < 10485760 ? 1 : 0) + ' MB'; sz.textContent = 'だいたいの大きさ (zip): PC版 ' + mb(e.pc) + ' ・ PSP版 ' + mb(e.psp) + ' (素材 ' + e.files + ' 個)' + (e.psp > 400 * 1048576 ? '。PSP版がかなり大きいので、メモリースティックの空きに気をつけてね' : ''); });
     sheet('書き出す', h('div', null,
-      ng || warn ? h('button', { class: 'erow', style: { background: ng ? '#FCE8E8' : '#FBF1DE', borderRadius: '12px', marginBottom: '10px', padding: '10px 12px' }, onclick: () => { closeSheet(); openLint(); } }, h('span', { class: 'flag' }, ng ? '⛔' : '⚠'), h('span', { class: 'grow', style: { textAlign: 'left' } }, (ng ? '直したほうがいいところが ' + ng + ' か所' : '') + (ng && warn ? '、' : '') + (warn ? '確かめてほしいところが ' + warn + ' か所' : '') + ' ある'), h('span', { class: 'hint' }, '見る')) : h('p', { class: 'hint' }, '✓ チェックで気になるところは なかったよ'),
+      ng || warn ? h('button', { class: 'erow', style: { background: ng ? '#FCE8E8' : '#FBF1DE', borderRadius: '12px', marginBottom: '10px', padding: '10px 12px' }, onclick: () => { closeSheet(); openLint(); } }, h('span', { class: 'flag' }, ng ? '⛔' : '⚠'), h('span', { class: 'grow', style: { textAlign: 'left' } }, (ng ? '直したほうがいいところが ' + ng + ' か所' : '') + (ng && warn ? '、' : '') + (warn ? '確かめてほしいところが ' + warn + ' か所' : '') + ' ある'), h('span', { class: 'hint' }, '見る')) : info ? h('button', { class: 'erow', style: { borderRadius: '12px', marginBottom: '10px', padding: '10px 12px' }, onclick: () => { closeSheet(); openLint(); } }, h('span', { class: 'flag', style: { color: 'var(--ok, #2E7D5B)' } }, '✓'), h('span', { class: 'grow', style: { textAlign: 'left' } }, '直すところは なかったよ (お知らせが ' + info + ' こ)'), h('span', { class: 'hint' }, '見る')) : h('p', { class: 'hint' }, '✓ チェックで気になるところは なかったよ'),
       h('div', { class: 'bigs' },
         B('💻', 'PC版 (Windows)', 'zip。そのまま配れる', () => doExport('pc')),
         B('🎮', 'PSP版', 'zip。PSP の GAME フォルダへ', () => doExport('psp')),
@@ -1831,12 +2026,13 @@
     return dlNs;
   }
   if (window.claude) claudeDownloads();
-  async function deliver(blob, name) {
+  async function deliver(blob, name, onSaved) {
+    const ok = () => { if (onSaved) onSaved(); };
     const dl = await claudeDownloads();
     if (dl) {
       sheet('できた', h('div', null, h('p', null, name + ' (' + (blob.size / 1048576).toFixed(1) + ' MB)'),
         h('div', { class: 'opts' }, h('button', { class: 'pri', onclick: async () => {
-          try { await dl.save({ filename: name, data: blob }); toast('保存した'); }
+          try { await dl.save({ filename: name, data: blob }); toast('保存した'); ok(); }
           catch (e) { toast(e && e.code === 'declined' ? 'やめた' : '保存できなかった: ' + ((e && (e.message || e.code)) || e), 4000); }
         } }, '保存する'))));
       return;
@@ -1846,8 +2042,8 @@
     const canShare = navigator.canShare && navigator.canShare({ files: [file] });
     sheet('できた', h('div', null, h('p', null, name + ' (' + (blob.size / 1048576).toFixed(1) + ' MB)'),
       h('div', { class: 'opts' },
-        h('button', { class: 'pri', onclick: () => a.click() }, 'ダウンロード'),
-        canShare ? h('button', { onclick: () => navigator.share({ files: [file] }).catch(() => {}) }, '共有・ファイルに保存') : null)));
+        h('button', { class: 'pri', onclick: () => { a.click(); ok(); } }, 'ダウンロード'),
+        canShare ? h('button', { onclick: () => navigator.share({ files: [file] }).then(ok).catch(() => {}) }, '共有・ファイルに保存') : null)));
   }
   async function doExport(target) {
     await save(); await ensureFonts();
@@ -1864,7 +2060,7 @@
   async function doSaveProject() {
     await save();
     toast('まとめています…', 1500);
-    try { const r = await NVExport.saveProject(P); P.lastBackup = Date.now(); save(); deliver(r.blob, r.name); } catch (e) { toast('保存できなかった: ' + e.message, 4000); }
+    try { const r = await NVExport.saveProject(P); deliver(r.blob, r.name, () => { P.lastBackup = Date.now(); save(); render(); }); } catch (e) { toast('保存できなかった: ' + e.message, 4000); }
   }
 
   // ================= 見本 =================
