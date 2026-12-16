@@ -477,15 +477,17 @@
   // ================= 描く =================
   // 入力欄から 別のボタンへ指を動かしたとき: 欄の「変更」で画面を作りなおすと、押したボタンが消えてタップが効かなくなる。
   // 指が離れて タップが終わるまで、作りなおしを待つ。
-  let ptrDown = false, renderLater = false, renderLaterT = 0;
+  // タッチでは 指を離したあとに change → click が来るので、離してから少しのあいだ (click が来るまで) も待つ。
+  let ptrDown = false, ptrUpAt = 0, renderLater = false, renderLaterT = 0;
   const flushLater = () => { clearTimeout(renderLaterT); if (renderLater) { renderLater = false; render(); } };
   window.addEventListener('pointerdown', () => { ptrDown = true; }, true);
-  const ptrEnd = () => { if (!ptrDown) return; ptrDown = false; if (renderLater) setTimeout(flushLater, 0); };
+  const ptrEnd = () => { if (!ptrDown) return; ptrDown = false; ptrUpAt = Date.now(); if (renderLater) { clearTimeout(renderLaterT); renderLaterT = setTimeout(flushLater, 700); } };
   window.addEventListener('pointerup', ptrEnd, true);
   window.addEventListener('pointercancel', ptrEnd, true);
+  window.addEventListener('click', () => { if (renderLater) setTimeout(flushLater, 0); }, true);
   function render() {
     const ev = window.event;
-    if (ptrDown && ev && /^(change|blur|focusout)$/.test(ev.type)) { renderLater = true; clearTimeout(renderLaterT); renderLaterT = setTimeout(flushLater, 1500); return; }
+    if ((ptrDown || Date.now() - ptrUpAt < 700) && ev && /^(change|blur|focusout)$/.test(ev.type)) { renderLater = true; clearTimeout(renderLaterT); renderLaterT = setTimeout(flushLater, ptrDown ? 1500 : 700); return; }
     renderLater = false; clearTimeout(renderLaterT);
     app.innerHTML = '';
     if (view === 'home' || !P) { renderHome(); return; }
@@ -1104,8 +1106,8 @@
           if (sib.length) f.append(h('div', { class: 'sec', style: { padding: '10px 12px', marginTop: '10px' } },
             h('b', null, '差分 ' + sib.length + ' 枚'), h('p', { class: 'hint' }, '「' + grp + '_」で始まる CG。このカードの下に、差分を順に入れられる。'),
             h('div', { class: 'opts' },
-              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; let first = null; change(() => { let k = i0; const nx = s0.cards[k + 1]; if (!nx || nx.t !== 'say') { const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); first = e; } else k++; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); if (!first) first = e; }); cardId = first.id; inspOpen = true; }); toast('CG ごとに、セリフを書く空のカードを入れたよ。いま選んでいるところから書いてね', 3500); } }, '差分＋セリフ欄を入れる'),
-              h('button', { onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; change(() => { let k = i0; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'effect', kind: 'wait', ms: 1000 }); s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); }); }); } }, '1秒ごとに自動で切りかえる'))));
+              h('button', { class: 'wrapbtn', onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; let first = null; change(() => { let k = i0; const nx = s0.cards[k + 1]; if (!nx || nx.t !== 'say') { const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); first = e; } else k++; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); const e = { id: M.uid('c'), t: 'say', chara: null, text: '' }; s0.cards.splice(++k, 0, e); if (!first) first = e; }); cardId = first.id; inspOpen = true; }); toast('CG ごとに、セリフを書く空のカードを入れたよ。いま選んでいるところから書いてね', 3500); } }, '差分＋セリフ欄を入れる'),
+              h('button', { class: 'wrapbtn', onclick: () => { const s0 = scene(); const i0 = s0.cards.indexOf(c); const todo = notYet(s0, i0); if (!todo) return; change(() => { let k = i0; todo.forEach(a => { s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'effect', kind: 'wait', ms: 1000 }); s0.cards.splice(++k, 0, { id: M.uid('c'), t: 'cg', asset: a.id, trans: 'fade', ms: 300 }); }); }); } }, '1秒ごとに自動で切りかえる'))));
         }
         if (c.t === 'cg') f.append(h('label', { class: 'f' }, h('span', { class: 'row' }, h('input', { type: 'checkbox', checked: c.keepChars, onchange: (e) => set(() => { c.keepChars = e.target.checked; }) }), '立ち絵を消さない (ふつうは CG を出すと 立ち絵は消える)')));
         if (c.t === 'cg') f.append(h('p', { class: 'hint' }, 'CG はギャラリーに入るよ。名前の「_」の前が同じ絵 (例: CG01_a と CG01_b) は、差分として 1つにまとまる。'));
@@ -1654,6 +1656,8 @@
       body.append(h('p', null, entries.length + ' 個のファイルを取りこむよ。'));
       const known = Object.entries(count).map(([k, n]) => KIND_NAME[k] + ' ' + n);
       if (known.length) body.append(h('p', { class: 'hint' }, 'フォルダの名前からわかったもの: ' + known.join(' ・ ')));
+      const clash = entries.filter(e => e.c.kind === 'chara').map(e => { const base = e.path.split('/').pop().replace(/\.[^.]+$/, ''); let cn = e.c.chara, en = base; if (!cn) { const m = /^(.+?)[_＿-](.+)$/.exec(base); if (m) { cn = m[1]; en = m[2]; } else { cn = base; en = '普通'; } } const C = P.chars.find(x => x.name === cn); return C && C.exprs.some(x => x.name === en) ? cn + '/' + en : null; }).filter(Boolean);
+      if (clash.length) body.append(h('p', { style: { color: '#B7791F' } }, '⚠ もうある表情 ' + clash.length + ' こ (' + clash.slice(0, 4).join('・') + (clash.length > 4 ? ' …' : '') + ') は、新しい絵に差しかわるよ。前の絵は 素材に残る。'));
       const pick = (label, cur, opts, setv) => { const o = h('div', { class: 'opts' }); const draw = () => { o.innerHTML = ''; opts.forEach(k => o.append(h('button', { class: cur() === k ? 'on' : '', onclick: () => { setv(k); draw(); } }, KIND_NAME[k]))); }; draw(); body.append(h('label', { class: 'f' }, label), o); };
       if (unkImg) pick('どこにも入っていない画像 ' + unkImg + ' 枚は?', () => imgKind, ['bg', 'cg', 'chara', 'system'], (k) => { imgKind = k; });
       if (unkSnd) pick('どこにも入っていない音 ' + unkSnd + ' 個は?', () => sndKind, ['bgm', 'se', 'voice'], (k) => { sndKind = k; });
