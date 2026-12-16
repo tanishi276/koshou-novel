@@ -239,7 +239,7 @@
       const k = endIdx(sc);
       emit('endok', k);
       addC(endList[k].name); addC('- E N D -');
-      if (!c || c.showName !== false) emit('endtitle', endList[k].name, (c && c.nameMs) || 3000);
+      if (c && (c.showName === undefined ? !!(c.name || '').trim() : c.showName)) emit('endtitle', endList[k].name, (c && c.nameMs) || 3000);
       emit('end');
     };
 
@@ -431,7 +431,7 @@
           for (let pc = pc0; pc < pc1; pc++) {
             const op = ops[pc];
             if (!op) continue;
-            if (op[0] === 'bg' || op[0] === 'cg') pre.push([op[0], op[1], 'cut', '0', '1']);
+            if (op[0] === 'bg' || op[0] === 'cg') pre.push([op[0], op[1], 'cut', '0', '1'].concat(op.slice(5)));   // CG は おまけにも記録
             else if (op[0] === 'ch') pre.push(['ch', op[1], op[2], op[3], op[4], 'cut', '0', '1']);
             else if (op[0] === 'chhide') pre.push(['chhide', op[1], 'cut', '0', '1']);
             else if (op[0] === 'bgm' || op[0] === 'bgmstop' || op[0] === 'set' || op[0] === 'win') pre.push(op.slice());

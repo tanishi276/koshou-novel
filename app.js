@@ -832,6 +832,13 @@
     });
   }
   // 何も選んでいないときに入る場所: 最後の「おわり・スタッフロール・選択肢・ジャンプ」より前
+  function routeSuggest(t) {
+    const C = charIn(t);
+    if (C) return C.name + 'ルート';
+    let b = String(t || '').trim().replace(/(に会いに行く|を選ぶ|と話す|と帰る|に会う|にする|へ行く|に行く)$/, '').split(/[、。！？!?\s]/)[0];
+    if ([...b].length > 8) b = [...b].slice(0, 8).join('');
+    return (b || '新しい') + 'ルート';
+  }
   function tailPos(s) {
     let k = s.cards.length;
     while (k > 0 && ['end', 'credits', 'choice', 'jump', 'branch'].includes(s.cards[k - 1].t)) k--;
@@ -876,7 +883,7 @@
       B('🎵', 'BGM', '流す・止める', () => pickSound('bgm', (id) => insertCard({ id: M.uid('c'), t: 'bgm', asset: id }), true)),
       B('🔔', '効果音', null, () => pickSound('se', (id) => insertCard({ id: M.uid('c'), t: 'se', asset: id }))),
       B('🔀', '選択肢', 'プレイヤーが選ぶ', () => newChoice()),
-      B('🔀', 'ルート分岐', '好感度などで自動で分かれる', () => newBranch()),
+      B('🧭', 'ルート分岐', '好感度などで自動で分かれる', () => newBranch()),
       B('➡', 'ほかの話へ', 'ジャンプ', () => pickScene('どの話へ行く?', (id) => insertCard({ id: M.uid('c'), t: 'jump', goto: id }))),
       B('🌑', '演出', '暗転・ゆれ・待つ', () => pickEffect()),
       B('📄', '全画面テキスト', '文章を画面いっぱいに', () => pickNvl()),
@@ -991,13 +998,23 @@
           rsel = h('select', { 'aria-label': '行き先のルート', onchange: (e) => { r.rt = e.target.value; } }, h('option', { value: '' }, '→ 新しいルートを作る'), P.routes.filter(x => P.scenes.some(y => y.route === x.id) && x.id !== sc0.route).map(x => h('option', { value: x.id }, '→ ' + x.name)));
           rsel.value = r.rt;
         }
-        box.append(h('div', { class: 'crow' + (rsel ? ' wrap' : '') }, inp, fs, rsel, rows.length > 2 ? h('button', { class: 'danger', 'aria-label': '消す', onclick: () => { rows.splice(k, 1); draw(); } }, '✕') : null));
+        // 新しいルートの名前 (選択肢の文が長くても、短い名前を出しておく。自分で直せる)
+        let rn = null;
+        if (rsel) {
+          if (!r.rnEdited) r.rn = routeSuggest(r.t);
+          const ri = h('input', { type: 'text', value: r.rn, 'aria-label': '新しいルートの名前', placeholder: 'ルートの名前', style: { flex: 1 } });
+          rn = h('label', { class: 'rnrow', style: { display: r.rt ? 'none' : 'flex', alignItems: 'center', gap: '8px', width: '100%', fontSize: '13px', color: 'var(--dim)' } }, h('span', { style: { flex: 'none' } }, '新しいルートの名前'), ri);
+          ri.addEventListener('input', () => { r.rn = ri.value; r.rnEdited = true; });
+          inp.addEventListener('input', () => { if (!r.rnEdited) { r.rn = routeSuggest(r.t); ri.value = r.rn; } });
+          rsel.addEventListener('change', () => { rn.style.display = r.rt ? 'none' : 'flex'; });
+        }
+        box.append(h('div', { class: 'crow' + (rsel ? ' wrap' : '') }, inp, fs, rsel, rn, rows.length > 2 ? h('button', { class: 'danger', 'aria-label': '消す', onclick: () => { rows.splice(k, 1); draw(); } }, '✕') : null));
       });
       if (rows.length < 6) box.append(h('button', { style: { borderStyle: 'dashed' }, onclick: () => { rows.push({ t: '選択肢' + (rows.length + 1), f: '' }); draw(); } }, '＋ 選択肢をふやす'));
     };
     draw();
     sheet('選択肢を入れる', box, [{ label: 'やめる' }, { label: '入れる', cls: 'pri', fn: async () => {
-      const rs = rows.map(r => ({ t: r.t.trim(), f: r.f, rt: r.rt || '' })).filter(r => r.t);
+      const rs = rows.map(r => ({ t: r.t.trim(), f: r.f, rt: r.rt || '', rn: (r.rn || '').trim() })).filter(r => r.t);
       if (!rs.length) return false;
       undoS.push(JSON.stringify(P)); redoS = [];
       const opts = [];
@@ -1012,8 +1029,8 @@
         else if (mode === 'split' && r.rt) {
           o.goto = (P.scenes.find(y => y.route === r.rt) || {}).id || null;
         } else if (mode === 'split') {
-          const C = charIn(r.t);
-          const rname = (C ? C.name : r.t.replace(/(に会いに行く|を選ぶ|と話す|と帰る|に会う)$/, '')) + 'ルート';
+          let rname = r.rn || routeSuggest(r.t);
+          if (!/ルート$/.test(rname)) rname += 'ルート';
           const pr = sc0.route !== P.routes[0].id ? (P.routes.find(x => x.id === sc0.route) || {}) : null;
           const rt = { id: M.uid('r'), name: rname, color: pr ? pr.color : routeColorFor(r.t), parent: pr ? (pr.parent || pr.id) : null };
           P.routes.push(rt);
@@ -1156,7 +1173,7 @@
         const nm = h('input', { type: 'text', value: c.name || '', placeholder: '例: ナズナ・ハッピーエンド' });
         nm.addEventListener('change', () => set(() => { c.name = nm.value.trim(); }));
         f.append(h('h3', null, 'おわり (エンディング)'), h('label', { class: 'f' }, 'エンディングの名前'), nm, h('p', { class: 'hint' }, 'ここでゲームが終わって、タイトルにもどる。名前は「おまけ」のエンディング一覧に出る。'));
-        f.append(h('label', { class: 'f' }, h('span', { class: 'row' }, h('input', { type: 'checkbox', checked: c.showName !== false, onchange: (e) => set(() => { c.showName = e.target.checked; }) }), '最後に エンディング名を画面に出す (- E N D - の下に)')));
+        f.append(h('label', { class: 'f' }, h('span', { class: 'row' }, h('input', { type: 'checkbox', checked: c.showName === undefined ? !!(c.name || '').trim() : c.showName, onchange: (e) => set(() => { c.showName = e.target.checked; }) }), '最後に エンディング名を画面に出す (- E N D - の下に)')), h('p', { class: 'hint' }, '名前を書くと、自動でチェックが入るよ。名前がないまま出すと、話の名前が出る'));
         f.append(h('label', { class: 'f' }, 'おまけの一覧に出す絵 (えらばなければ、この話の最後の CG)'), h('div', { class: 'row' },
           h('button', { class: 'grow', onclick: () => pickImage(['cg', 'bg', 'system'], (id) => set(() => { c.thumb = id; }), c.thumb) }, c.thumb ? aName(c.thumb) + ' (変える)' : '絵をえらぶ'),
           c.thumb ? h('button', { class: 'danger', onclick: () => set(() => { c.thumb = null; }) }, 'はずす') : null));
