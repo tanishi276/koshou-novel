@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="コショウノベル">
+<meta name="theme-color" content="#FFFFFF">
+<title>コショウノベル</title>
+<meta name="claude:search" content="ノベルゲームを作るためのエディタ。セリフをカードで並べ、背景・立ち絵・CG・BGM・選択肢を入れて、その場で遊んで確かめられる。できたゲームはWindows版とPSP版に書き出せる。明るい画面の、iPadで指で使いやすい作り。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="compiler.js"></script>
+<script src="fontgen.js"></script>
+<script src="player.js"></script>
+<script src="zip.js"></script>
+<script src="audio.js"></script>
+<script src="store.js"></script>
+<script src="skins.js"></script>
+<script src="model.js"></script>
+<script src="exporter.js"></script>
+<script src="app.js"></script>
+<script>
+/* ネットなしでも使えるように (GitHub Pages などに置いたときだけ) */
+if ('serviceWorker' in navigator && !window.claude && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    reg.addEventListener('updatefound', () => { const w = reg.installing; if (!w) return; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = '新しい版が届いたよ。一回閉じて開きなおすと 新しくなる'; document.body.append(t); setTimeout(() => t.remove(), 6000); } }); });
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>
